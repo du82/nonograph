@@ -106,8 +106,10 @@ Nonograph is an open-source alternative to Telegraph (telegra.ph) with a focus o
 
 ## Audits and security
 
-Due to a flood of AI generated vulnerability reports "farming" me for bounty payouts, starting on 11/16/2026, a $5 reward ceiling will be set on all AI-assisted reports. Use your brain, don't be a meat proxy! All human-made reports will be paid at the normal rate.
-
+- 11/26/2026 - ***identity protected*** privately disclosed a technique to deanonymize readers. Fixed in [this commit](https://github.com/du82/nonograph/commit/38521f90dc93b8ee4fcb9fb0674c81a05410806c).
+- 11/15/2026 - [@irman1996](https://github.com/irman1996) privately disclosed a page integrity bug. Fixed in [this commit](https://github.com/du82/nonograph/commit/189a189044518884246dc59b639c8a213ee56895).
+- 11/14/2026 - ***identity protected*** privately disclosed a parser escape condition. Fixed in [this commit](https://github.com/du82/nonograph/commit/d005f3bcab92e46565896c64eae0894056e9bcd5).
+- 10/18/2026 - [@TittyHunter](https://t.me/TittyHunter) privately disclosed a parser vulnerability. Fixed by [@Shiniese](https://github.com/Shiniese) in [this commit](https://github.com/du82/nonograph/commit/6abeb17c496fd009131d0993eb8f8628cf52eab6).
 - 10/13/2026 - [@du82](https://github.com/du82) added $13,200 USD worth of Monero to the bug bounty program.
 - 9/5/2026 - [@netqo](https://github.com/netqo) contributed security improvements. Paid in Monero in [this pull request](https://github.com/du82/nonograph/pull/28).
 * 8/21/2026 - [@sgpinkus](https://github.com/sgpinkus) contributed security improvements. Paid in Monero in [this pull request](https://github.com/du82/nonograph/pull/26).
