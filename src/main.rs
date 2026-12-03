@@ -57,6 +57,7 @@ impl Post {
 struct CacheEntry {
     post: Post,
     last_accessed: DateTime<Utc>,
+    expires_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug)]
@@ -78,6 +79,11 @@ impl PostCache {
     // Add a non-cloning get for read-only access
     fn get_ref(&mut self, post_id: &str) -> Option<&Post> {
         if let Some(entry) = self.entries.get_mut(post_id) {
+            if let Some(expires_at) = entry.expires_at {
+                if expires_at <= Utc::now() {
+                    return None;
+                }
+            }
             entry.last_accessed = Utc::now();
             Some(&entry.post)
         } else {
@@ -121,6 +127,7 @@ impl PostCache {
         let entry = CacheEntry {
             post,
             last_accessed: Utc::now(),
+            expires_at: None,
         };
 
         self.entries.insert(post_id.clone(), entry);
@@ -129,6 +136,35 @@ impl PostCache {
             self.entries.len(),
             crate::format::size(self.total_size as u64),
         );
+    }
+
+    pub(crate) fn insert_ephemeral(
+        &mut self,
+        post_id: String,
+        post: Post,
+        ttl: std::time::Duration,
+    ) {
+        let post_size = post.memory_size();
+
+        if let Some(old_entry) = self.entries.remove(&post_id) {
+            self.total_size -= old_entry.post.memory_size();
+        }
+        self.total_size += post_size;
+
+        while self.total_size > self.max_size && !self.entries.is_empty() {
+            self.evict_oldest();
+        }
+
+        let expires_at =
+            Utc::now() + chrono::Duration::from_std(ttl).unwrap_or(chrono::Duration::seconds(120));
+        let entry = CacheEntry {
+            post,
+            last_accessed: Utc::now(),
+            expires_at: Some(expires_at),
+        };
+
+        self.entries.insert(post_id.clone(), entry);
+        println!("Nonograph: Honeypot EPHEMERAL insert for post: {}", post_id);
     }
 
     fn evict_oldest(&mut self) {
@@ -152,11 +188,15 @@ impl PostCache {
     }
 
     fn purge_deleted(&mut self) {
+        let now = Utc::now();
         let stale: Vec<String> = self
             .entries
-            .keys()
-            .filter(|id| !std::path::Path::new(&format!("content/{}.md", id)).exists())
-            .cloned()
+            .iter()
+            .filter(|(id, entry)| match entry.expires_at {
+                Some(expires_at) => expires_at <= now,
+                None => !std::path::Path::new(&format!("content/{}.md", id)).exists(),
+            })
+            .map(|(id, _)| id.clone())
             .collect();
 
         for id in stale {
@@ -1497,6 +1537,52 @@ mod tests {
             assert_eq!(retrieved.title, "Test Post");
             assert_eq!(retrieved.content, "Test content");
         }
+    }
+
+    fn sample_post(id: &str) -> Post {
+        Post {
+            id: id.to_string(),
+            title: "Trap".to_string(),
+            author: String::new(),
+            content: "<p>trap</p>".to_string(),
+            raw_content: "trap".to_string(),
+            created_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn test_ephemeral_honeypot_is_served_then_expires() {
+        let mut cache = PostCache::new(128);
+
+        cache.insert_ephemeral(
+            "trap-1".to_string(),
+            sample_post("trap-1"),
+            std::time::Duration::from_secs(120),
+        );
+        assert!(cache.get_ref("trap-1").is_some());
+        assert!(cache.contains_key("trap-1"));
+
+        if let Some(entry) = cache.entries.get_mut("trap-1") {
+            entry.expires_at = Some(Utc::now() - chrono::Duration::seconds(1));
+        }
+        assert!(cache.get_ref("trap-1").is_none());
+
+        cache.purge_deleted();
+        assert!(!cache.contains_key("trap-1"));
+        assert_eq!(cache.total_size, 0);
+    }
+
+    #[test]
+    fn test_purge_keeps_live_ephemeral_without_file() {
+        let mut cache = PostCache::new(128);
+
+        cache.insert_ephemeral(
+            "trap-live".to_string(),
+            sample_post("trap-live"),
+            std::time::Duration::from_secs(120),
+        );
+        cache.purge_deleted();
+        assert!(cache.contains_key("trap-live"));
     }
 
     #[test]

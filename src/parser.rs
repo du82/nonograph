@@ -2174,6 +2174,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn raw_img_internal_host_src_is_stripped() {
+        let out = render_markdown("<img src=\"http://127.0.0.1:9123/probe.png\">");
+        assert!(
+            !out.contains("127.0.0.1"),
+            "internal host leaked via raw <img>: {out}"
+        );
+    }
+
+    #[test]
+    fn raw_video_source_internal_host_src_is_stripped() {
+        let out = render_markdown(
+            "<video controls><source src=\"http://169.254.169.254/latest/meta-data/\" type=\"video/mp4\"></video>",
+        );
+        assert!(
+            !out.contains("169.254.169.254"),
+            "internal host leaked via raw <source>: {out}"
+        );
+    }
+
+    #[test]
+    fn raw_img_private_lan_host_src_is_stripped() {
+        for host in ["192.168.1.1", "10.0.0.1", "172.16.0.1", "localhost"] {
+            let input = format!("<img src=\"http://{host}/probe.png\">");
+            let out = render_markdown(&input);
+            assert!(
+                !out.contains(host),
+                "internal host {host} leaked via raw <img>: {out}"
+            );
+        }
+    }
+
+    #[test]
+    fn markdown_img_internal_host_is_not_rendered() {
+        let out = render_markdown("![ctl](http://127.0.0.1:9123/probe.png)");
+        assert!(
+            !out.contains("<img"),
+            "markdown path should not emit img for internal host: {out}"
+        );
+    }
+
+    #[test]
+    fn raw_img_public_host_src_is_preserved() {
+        let out = render_markdown("<img src=\"https://example.com/photo.png\">");
+        assert!(
+            out.contains("https://example.com/photo.png"),
+            "public host should be preserved: {out}"
+        );
+    }
+
+    #[test]
     fn test_forged_placeholders_do_not_amplify_output() {
         let input = format!("`{}` {}", "A".repeat(1000), "{{CODEBLOCK0}}".repeat(500));
         let out = render_markdown(&input);

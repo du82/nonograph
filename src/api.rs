@@ -22,6 +22,8 @@ pub(crate) struct NewPost {
     captcha_answer: String,
     #[field(default = String::new())]
     captcha_challenge: String,
+    #[field(default = String::new())]
+    website: String,
 }
 
 pub(crate) struct CsrfProtected;
@@ -127,6 +129,8 @@ pub(crate) fn create_post(
         }
     }
 
+    let is_honeypot = config.tarpit_enabled() && !form.website.trim().is_empty();
+
     let post_id = match generate_post_id(&form.title, storage) {
         Ok(id) => id,
         Err(_) => return Ok(rocket::response::Redirect::to("/?error=no_available_slots")),
@@ -142,6 +146,18 @@ pub(crate) fn create_post(
         raw_content: form.content.clone(),
         created_at: Utc::now(),
     };
+
+    if is_honeypot {
+        eprintln!(
+            "Nonograph: Honeypot triggered, serving ephemeral page: {}",
+            post_id
+        );
+        {
+            let mut posts = storage.lock().unwrap();
+            posts.insert_ephemeral(post_id.clone(), post, std::time::Duration::from_secs(120));
+        }
+        return Ok(rocket::response::Redirect::to(format!("/{}", post_id)));
+    }
 
     let post_for_file = post.clone();
     {

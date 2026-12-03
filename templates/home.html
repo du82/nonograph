@@ -129,6 +129,14 @@
                 margin-bottom: 16px;
                 color: #666;
             }
+            .hp-field {
+                position: absolute;
+                left: -9999px;
+                top: auto;
+                width: 1px;
+                height: 1px;
+                overflow: hidden;
+            }
             .alias-rand {
                 position: absolute;
                 left: -28px;
@@ -792,6 +800,16 @@
                         name="csrf_token"
                         value="{{csrf_token}}"
                     />
+                    <div class="hp-field" aria-hidden="true">
+                        <label for="website">Website (leave this empty)</label>
+                        <input
+                            type="text"
+                            name="website"
+                            id="website"
+                            tabindex="-1"
+                            autocomplete="off"
+                        />
+                    </div>
                 </form>
             </div>
 

@@ -53,6 +53,8 @@ pub struct Security {
     pub csrf_protection_enabled: bool,
     #[serde(default)]
     pub captcha_on_links: bool,
+    #[serde(default)]
+    pub tarpit_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -123,6 +125,7 @@ impl Default for Config {
                 external_link_security: true,
                 csrf_protection_enabled: true,
                 captcha_on_links: false,
+                tarpit_enabled: false,
             },
             code_blocks: CodeBlocks::default(),
         }
@@ -246,6 +249,20 @@ impl Config {
         Path::new(base_dir)
             .join("content")
             .join("enable-captcha.txt")
+            .exists()
+    }
+
+    pub fn tarpit_enabled(&self) -> bool {
+        self.tarpit_enabled_in_dir(".")
+    }
+
+    pub fn tarpit_enabled_in_dir(&self, base_dir: &str) -> bool {
+        if self.security.tarpit_enabled {
+            return true;
+        }
+        Path::new(base_dir)
+            .join("content")
+            .join("tarpit.txt")
             .exists()
     }
 
@@ -562,5 +579,38 @@ collapse_default_lines = 250
 
         std::fs::remove_file(content_dir.join("enable-captcha.txt")).unwrap();
         assert!(!config.captcha_required_in_dir(base));
+    }
+
+    #[test]
+    fn test_tarpit_default_disabled() {
+        let config = Config::default();
+        assert!(!config.security.tarpit_enabled);
+    }
+
+    #[test]
+    fn test_tarpit_enabled_via_config_flag() {
+        let mut config = Config::default();
+        config.security.tarpit_enabled = true;
+        assert!(config.tarpit_enabled_in_dir("."));
+    }
+
+    #[test]
+    fn test_tarpit_enabled_via_toggle_file() {
+        use tempfile::tempdir;
+
+        let temp_dir = tempdir().unwrap();
+        let base = temp_dir.path().to_str().unwrap();
+        let content_dir = temp_dir.path().join("content");
+        std::fs::create_dir_all(&content_dir).unwrap();
+
+        let config = Config::default();
+        assert!(!config.security.tarpit_enabled);
+        assert!(!config.tarpit_enabled_in_dir(base));
+
+        std::fs::write(content_dir.join("tarpit.txt"), b"").unwrap();
+        assert!(config.tarpit_enabled_in_dir(base));
+
+        std::fs::remove_file(content_dir.join("tarpit.txt")).unwrap();
+        assert!(!config.tarpit_enabled_in_dir(base));
     }
 }

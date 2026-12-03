@@ -58,6 +58,8 @@ csrf_protection_enabled = true
 # contains a link ("http://" or "https://")
 captcha_on_links = false
 
+# Honeypot "tarpit" for spam bots. When enabled, a hidden "website" form field
+tarpit_enabled = false
 [code_blocks]
 # Settings for fenced code blocks and their interactive affordances.
 # Any missing or invalid value falls back to the default shown below.
