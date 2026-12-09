@@ -58,7 +58,7 @@ csrf_protection_enabled = true
 # contains a link ("http://" or "https://")
 captcha_on_links = false
 
-# Honeypot "tarpit" for spam bots. When enabled, a hidden "website" form field
+# tarpit for spam bots. When enabled, a hidden "website" form field that tags pages made by bots for deletion
 tarpit_enabled = false
 [code_blocks]
 # Settings for fenced code blocks and their interactive affordances.

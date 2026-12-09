@@ -129,7 +129,7 @@ pub(crate) fn create_post(
         }
     }
 
-    let is_honeypot = config.tarpit_enabled() && !form.website.trim().is_empty();
+    let is_tarpit = config.tarpit_enabled() && !form.website.trim().is_empty();
 
     let post_id = match generate_post_id(&form.title, storage) {
         Ok(id) => id,
@@ -147,9 +147,9 @@ pub(crate) fn create_post(
         created_at: Utc::now(),
     };
 
-    if is_honeypot {
+    if is_tarpit {
         eprintln!(
-            "Nonograph: Honeypot triggered, serving ephemeral page: {}",
+            "Nonograph: tarpit triggered, serving ephemeral page: {}",
             post_id
         );
         {

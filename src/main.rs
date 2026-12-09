@@ -164,7 +164,7 @@ impl PostCache {
         };
 
         self.entries.insert(post_id.clone(), entry);
-        println!("Nonograph: Honeypot EPHEMERAL insert for post: {}", post_id);
+        println!("Nonograph: tarpit EPHEMERAL insert for post: {}", post_id);
     }
 
     fn evict_oldest(&mut self) {
@@ -1551,7 +1551,7 @@ mod tests {
     }
 
     #[test]
-    fn test_ephemeral_honeypot_is_served_then_expires() {
+    fn test_ephemeral_tarpit_is_served_then_expires() {
         let mut cache = PostCache::new(128);
 
         cache.insert_ephemeral(
