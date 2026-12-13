@@ -38,6 +38,7 @@ fn now_secs() -> u64 {
 
 const MIN_ANSWER_DIGITS: usize = 2;
 const MAX_ANSWER_DIGITS: usize = 10;
+const DIGITS: [char; 9] = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
 fn normalize_answer(answer: &str) -> String {
     answer.trim().to_string()
@@ -59,7 +60,6 @@ pub fn new_challenge() -> Option<Challenge> {
     use captcha::Captcha;
     use rand::Rng;
 
-    const DIGITS: [char; 10] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
     let len = rand::thread_rng().gen_range(2..=3);
 
     let mut captcha = Captcha::new();
@@ -80,12 +80,11 @@ pub fn new_challenge() -> Option<Challenge> {
     })
 }
 
-// Token format: <solution>:<issued_at>.<hex_signature>
+// Token format: <issued_at>.<hex_signature_of_solution_and_issued_at>
 fn make_token(solution: &str) -> String {
     let issued_at = now_secs();
-    let payload = format!("{}:{}", solution, issued_at);
-    let signature = sign(&payload);
-    format!("{}.{:x}", payload, signature)
+    let signature = sign(&format!("{}:{}", solution, issued_at));
+    format!("{}.{:x}", issued_at, signature)
 }
 
 pub fn verify(token: &str, answer: &str) -> bool {
@@ -93,17 +92,7 @@ pub fn verify(token: &str, answer: &str) -> bool {
         return false;
     }
 
-    let (payload, provided_sig) = match token.rsplit_once('.') {
-        Some(parts) => parts,
-        None => return false,
-    };
-
-    let expected_sig = format!("{:x}", sign(payload));
-    if provided_sig != expected_sig {
-        return false;
-    }
-
-    let (solution, issued_at) = match payload.rsplit_once(':') {
+    let (issued_at, provided_sig) = match token.rsplit_once('.') {
         Some(parts) => parts,
         None => return false,
     };
@@ -121,7 +110,8 @@ pub fn verify(token: &str, answer: &str) -> bool {
         return false;
     }
 
-    normalize_answer(answer) == solution
+    let payload = format!("{}:{}", normalize_answer(answer), issued_at);
+    provided_sig == format!("{:x}", sign(&payload))
 }
 
 #[cfg(test)]
@@ -179,16 +169,15 @@ mod tests {
     #[test]
     fn verify_rejects_tampered_token() {
         let token = make_token("427");
-        let (_, sig) = token.rsplit_once('.').unwrap();
-        let forged = format!("918:{}.{}", now_secs(), sig);
-        assert!(!verify(&forged, "918"));
+        let (issued_at, sig) = token.rsplit_once('.').unwrap();
+        let forged = format!("{}.{}", issued_at.parse::<u64>().unwrap() + 1, sig);
+        assert!(!verify(&forged, "427"));
     }
 
     #[test]
     fn verify_rejects_expired_token() {
         let old_issued = now_secs().saturating_sub(CHALLENGE_TTL_SECS + 60);
-        let payload = format!("427:{}", old_issued);
-        let token = format!("{}.{:x}", payload, sign(&payload));
+        let token = format!("{}.{:x}", old_issued, sign(&format!("427:{}", old_issued)));
         assert!(!verify(&token, "427"));
     }
 
@@ -200,11 +189,20 @@ mod tests {
     }
 
     #[test]
-    fn new_challenge_round_trips() {
+    fn captcha_digits_are_renderable() {
+        for digit in DIGITS {
+            let mut captcha = captcha::Captcha::new();
+            captcha.set_chars(&[digit]).add_char();
+            assert_eq!(captcha.chars(), vec![digit]);
+        }
+    }
+
+    #[test]
+    fn new_challenge_has_opaque_token() {
         let challenge = new_challenge().expect("captcha image should render");
         assert!(!challenge.image_base64.is_empty());
-        let (payload, _) = challenge.token.rsplit_once('.').unwrap();
-        let (solution, _) = payload.rsplit_once(':').unwrap();
-        assert!(verify(&challenge.token, solution));
+        let (issued_at, _) = challenge.token.rsplit_once('.').unwrap();
+        assert!(issued_at.parse::<u64>().is_ok());
+        assert!(!challenge.token.contains(':'));
     }
 }
