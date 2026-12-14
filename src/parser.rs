@@ -1658,6 +1658,22 @@ fn find_before_newline(chars: &[char], start: usize, ch: char) -> Option<usize> 
         .find(|&i| chars[i] == ch)
 }
 
+fn find_link_destination_end(chars: &[char], start: usize) -> Option<usize> {
+    let mut depth = 0;
+
+    for i in start..chars.len() {
+        match chars[i] {
+            '\n' | '[' => return None,
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(i),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+
+    None
+}
+
 // 将链接包裹的图片 [![alt](img)](link) 解包为纯图片 ![alt](img)，避免可点击图片的风险（代码块已在上游保护）。
 fn unwrap_linked_images(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
@@ -1812,18 +1828,7 @@ fn extract_link_syntax(text: &str) -> (String, Vec<String>) {
 
             if let Some(b_end) = bracket_end {
                 if b_end + 1 < chars.len() && chars[b_end + 1] == '(' {
-                    let mut paren_end = None;
-                    let mut k = b_end + 2;
-                    while k < chars.len() && chars[k] != '\n' {
-                        if chars[k] == ')' {
-                            paren_end = Some(k);
-                            break;
-                        }
-                        if chars[k] == '[' {
-                            break;
-                        }
-                        k += 1;
-                    }
+                    let paren_end = find_link_destination_end(&chars, b_end + 2);
                     if let Some(p_end) = paren_end {
                         let raw: String = chars[i..=p_end].iter().collect();
                         let placeholder = format!("{{{{LINKSYNTAX{}}}}}", link_blocks.len());
@@ -2104,18 +2109,7 @@ fn process_links_with_config(text: &str, config: &crate::config::Config) -> Stri
             if let Some(bracket_end_idx) = bracket_end {
                 // Check for [text](url) pattern
                 if bracket_end_idx + 1 < chars.len() && chars[bracket_end_idx + 1] == '(' {
-                    let mut paren_end = None;
-                    let mut k = bracket_end_idx + 2;
-                    while k < chars.len() && chars[k] != '\n' {
-                        if chars[k] == ')' {
-                            paren_end = Some(k);
-                            break;
-                        }
-                        if chars[k] == '[' {
-                            break;
-                        }
-                        k += 1;
-                    }
+                    let paren_end = find_link_destination_end(&chars, bracket_end_idx + 2);
 
                     if let Some(paren_end_idx) = paren_end {
                         let link_text: String = chars[(i + 1)..bracket_end_idx].iter().collect();
@@ -2396,6 +2390,15 @@ mod tests {
         assert!(result.contains("target=\"_blank\""));
         assert!(result.contains("rel=\"noopener noreferrer\""));
         assert!(result.contains(">Google</a>"));
+    }
+
+    #[test]
+    fn test_links_with_balanced_parentheses_in_url() {
+        let url = "https://chem.libretexts.org/Bookshelves/Physical_and_Theoretical_Chemistry_Textbook_Maps/Supplemental_Modules_(Physical_and_Theoretical_Chemistry)/Acids_and_Bases/Acid_Base_Reactions/Neutralization";
+        let result = render_markdown(&format!("[{url}]({url})"));
+
+        assert!(result.contains(&format!("href=\"{url}\"")), "{result}");
+        assert!(result.contains(&format!(">{url}</a>")), "{result}");
     }
 
     #[test]
