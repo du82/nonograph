@@ -105,6 +105,7 @@ Nonograph is an open-source alternative to Telegraph (telegra.ph) with a focus o
 
 ## Audits and security
 
+- 12/11/2026 - [@asdvsfs](https://github.com/asdvsfs) publicly disclosed a flaw in the off-by-default captcha system. Fixed in [this commit](https://github.com/du82/nonograph/commit/b69a086fedf06807b6768785a06acd52944b8ed3)
 - 11/26/2026 - ***identity protected*** privately disclosed a technique to deanonymize readers. Fixed in [this commit](https://github.com/du82/nonograph/commit/38521f90dc93b8ee4fcb9fb0674c81a05410806c).
 - 11/15/2026 - [@irman1996](https://github.com/irman1996) privately disclosed a page integrity bug. Fixed in [this commit](https://github.com/du82/nonograph/commit/189a189044518884246dc59b639c8a213ee56895).
 - 11/14/2026 - ***identity protected*** privately disclosed a parser escape condition. Fixed in [this commit](https://github.com/du82/nonograph/commit/d005f3bcab92e46565896c64eae0894056e9bcd5).
