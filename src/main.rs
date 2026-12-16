@@ -14,7 +14,6 @@ mod template;
 
 use config::Config;
 use i18n::Strings;
-use std::sync::mpsc;
 use std::thread;
 
 use chrono::{DateTime, Utc};
@@ -63,6 +62,7 @@ struct CacheEntry {
 #[derive(Debug)]
 pub(crate) struct PostCache {
     entries: HashMap<String, CacheEntry>,
+    reserved_ids: std::collections::HashSet<String>,
     total_size: usize,
     max_size: usize, // 128 MB = 128 * 1024 * 1024
 }
@@ -71,6 +71,7 @@ impl PostCache {
     fn new(max_size_mb: usize) -> Self {
         PostCache {
             entries: HashMap::new(),
+            reserved_ids: std::collections::HashSet::new(),
             total_size: 0,
             max_size: max_size_mb * 1024 * 1024,
         }
@@ -91,8 +92,21 @@ impl PostCache {
         }
     }
 
+    #[cfg(test)]
     fn contains_key(&self, post_id: &str) -> bool {
         self.entries.contains_key(post_id)
+    }
+
+    fn id_is_in_use(&self, post_id: &str) -> bool {
+        self.entries.contains_key(post_id) || self.reserved_ids.contains(post_id)
+    }
+
+    fn reserve_id(&mut self, post_id: &str) -> bool {
+        !self.id_is_in_use(post_id) && self.reserved_ids.insert(post_id.to_string())
+    }
+
+    fn release_id(&mut self, post_id: &str) {
+        self.reserved_ids.remove(post_id);
     }
 
     pub(crate) fn insert(&mut self, post_id: String, post: Post) {
@@ -209,7 +223,6 @@ impl PostCache {
 }
 
 pub(crate) type PostStorage = Arc<Mutex<PostCache>>;
-pub(crate) type FileSaveQueue = Mutex<mpsc::Sender<Post>>;
 
 struct AcceptLanguage(Option<String>);
 
@@ -379,14 +392,14 @@ fn is_valid_post_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-pub(crate) fn generate_post_id(title: &str, storage: &PostStorage) -> Result<String, String> {
-    let now = Utc::now();
-    let date_str = now.format("%m-%d-%Y").to_string();
+#[derive(Debug)]
+enum PublishError {
+    NoAvailableSlots,
+    Save(std::io::Error),
+}
 
-    // Transliterate ALL characters to ASCII equivalents (safe for all input)
+fn post_id_slug(title: &str) -> String {
     let transliterated_title = deunicode(title);
-
-    // Create URL-safe slug from transliterated title
     let title_slug: String = transliterated_title
         .trim()
         .to_lowercase()
@@ -406,12 +419,10 @@ pub(crate) fn generate_post_id(title: &str, storage: &PostStorage) -> Result<Str
         .collect::<Vec<&str>>()
         .join("-");
 
-    // Apply character limit with truncation if needed
-    let max_slug_length = 250 - date_str.len() - 1; // Reserve space for "-{date}"
+    let max_slug_length = 250 - 10 - 1;
     let final_slug = if title_slug.len() > max_slug_length {
-        let truncate_to = max_slug_length.saturating_sub(4); // Reserve space for "-etc"
+        let truncate_to = max_slug_length.saturating_sub(4);
         if truncate_to > 0 {
-            // Find the last complete word that fits
             let truncated = &title_slug[..truncate_to];
             let last_dash = truncated.rfind('-').unwrap_or(truncated.len());
             format!("{}-etc", &title_slug[..last_dash])
@@ -422,7 +433,6 @@ pub(crate) fn generate_post_id(title: &str, storage: &PostStorage) -> Result<Str
         title_slug
     };
 
-    // Force minimum slug to deal with spammer get the short titles
     let mut final_slug = final_slug;
     if final_slug.len() < 3 {
         let mut rng = thread_rng();
@@ -431,23 +441,87 @@ pub(crate) fn generate_post_id(title: &str, storage: &PostStorage) -> Result<Str
             final_slug.push(chars[rng.gen_range(0..chars.len())] as char);
         }
     }
+    final_slug
+}
 
+fn post_id_for_slot(slug: &str, date: &str, slot: usize) -> String {
+    if slot == 0 {
+        format!("{}-{}", slug, date)
+    } else {
+        format!("{}-{}-{}", slug, date, slot)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn generate_post_id(title: &str, storage: &PostStorage) -> Result<String, String> {
     let posts = storage.lock().unwrap();
+    find_available_post_id(title, &posts, ".")
+}
 
-    // Try to find an available slot (0-999)
-    for i in 0..1000 {
-        let post_id = if i == 0 {
-            format!("{}-{}", final_slug, date_str)
-        } else {
-            format!("{}-{}-{}", final_slug, date_str, i)
-        };
+fn find_available_post_id(
+    title: &str,
+    posts: &PostCache,
+    base_dir: &str,
+) -> Result<String, String> {
+    let slug = post_id_slug(title);
+    let date = Utc::now().format("%m-%d-%Y").to_string();
 
-        if !posts.contains_key(&post_id) {
+    for slot in 0..1000 {
+        let post_id = post_id_for_slot(&slug, &date, slot);
+        if !posts.id_is_in_use(&post_id) && !save::post_file_exists_in_dir(&post_id, base_dir) {
             return Ok(post_id);
         }
     }
 
     Err("All slots for this title and date are taken. Please choose another title.".to_string())
+}
+
+fn publish_ephemeral_post(
+    title: &str,
+    post: Post,
+    storage: &PostStorage,
+) -> Result<String, String> {
+    let mut posts = storage.lock().unwrap();
+    let post_id = find_available_post_id(title, &posts, ".")?;
+    posts.insert_ephemeral(post_id.clone(), post, std::time::Duration::from_secs(120));
+    Ok(post_id)
+}
+
+fn publish_post(title: &str, post: Post, storage: &PostStorage) -> Result<String, PublishError> {
+    publish_post_in_dir(title, post, storage, ".")
+}
+
+fn publish_post_in_dir(
+    title: &str,
+    mut post: Post,
+    storage: &PostStorage,
+    base_dir: &str,
+) -> Result<String, PublishError> {
+    let slug = post_id_slug(title);
+    let date = post.created_at.format("%m-%d-%Y").to_string();
+
+    for slot in 0..1000 {
+        let post_id = post_id_for_slot(&slug, &date, slot);
+        if !storage.lock().unwrap().reserve_id(&post_id) {
+            continue;
+        }
+        post.id = post_id.clone();
+
+        let result = save::save_post_to_file_in_dir(&post, base_dir);
+        let mut posts = storage.lock().unwrap();
+        posts.release_id(&post_id);
+
+        match result {
+            Ok(()) => {
+                posts.insert(post_id.clone(), post);
+                return Ok(post_id);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(PublishError::Save(error)),
+        }
+    }
+
+    Err(PublishError::NoAvailableSlots)
 }
 
 fn generate_csrf_token() -> String {
@@ -1016,23 +1090,6 @@ fn start_cache_purge_worker(storage: PostStorage, interval_mins: u64) {
     });
 }
 
-fn start_file_save_worker() -> mpsc::Sender<Post> {
-    let (tx, rx) = mpsc::channel::<Post>();
-
-    thread::spawn(move || {
-        for post in rx {
-            if let Err(e) = save::save_post_to_file(&post) {
-                eprintln!(
-                    "Nonograph: Background file save failed for post {}: {}",
-                    post.id, e
-                );
-            }
-        }
-    });
-
-    tx
-}
-
 #[rocket::main]
 async fn main() -> Result<(), rocket::Error> {
     let args: Vec<String> = std::env::args().collect();
@@ -1078,7 +1135,6 @@ fn rocket() -> rocket::Rocket<rocket::Build> {
 
     let storage = Arc::new(Mutex::new(PostCache::new(config.cache.max_cache_size_mb)));
     start_cache_purge_worker(Arc::clone(&storage), config.cache.cache_purge_interval_mins);
-    let file_save_sender = start_file_save_worker();
 
     let onion_url = config.resolve_onion_url();
     match &onion_url {
@@ -1101,7 +1157,6 @@ fn rocket() -> rocket::Rocket<rocket::Build> {
         })
         .attach(SecurityHeadersFairing)
         .manage(storage)
-        .manage(FileSaveQueue::new(file_save_sender))
         .manage(config)
         .manage(strings)
         .mount(
@@ -1619,6 +1674,159 @@ mod tests {
         let new_id = generate_post_id("Test", &storage).unwrap();
         let date_str = Utc::now().format("%m-%d-%Y").to_string();
         assert_eq!(new_id, format!("test-{}-3", date_str));
+    }
+
+    fn post_with_body(body: &str) -> Post {
+        Post {
+            id: String::new(),
+            raw_content: body.to_string(),
+            ..sample_post("")
+        }
+    }
+
+    #[test]
+    fn test_publish_skips_persisted_ids_after_restart() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let base_dir = temp_dir.path().to_str().unwrap();
+        let original_storage = Arc::new(Mutex::new(PostCache::new(128)));
+        let original_id = publish_post_in_dir(
+            "Integrity Proof",
+            post_with_body("ORIGINAL-CONTENT"),
+            &original_storage,
+            base_dir,
+        )
+        .unwrap();
+        let original_path = temp_dir
+            .path()
+            .join("content")
+            .join(format!("{}.md", original_id));
+        let original_file = std::fs::read(&original_path).unwrap();
+
+        let restarted_storage = Arc::new(Mutex::new(PostCache::new(128)));
+        let second_id = publish_post_in_dir(
+            "Integrity Proof",
+            post_with_body("REPLACEMENT-CONTENT"),
+            &restarted_storage,
+            base_dir,
+        )
+        .unwrap();
+
+        assert_ne!(original_id, second_id);
+        assert!(second_id.ends_with("-1"));
+        assert_eq!(std::fs::read(original_path).unwrap(), original_file);
+        let second_file = std::fs::read_to_string(
+            temp_dir
+                .path()
+                .join("content")
+                .join(format!("{}.md", second_id)),
+        )
+        .unwrap();
+        assert!(second_file.contains("REPLACEMENT-CONTENT"));
+    }
+
+    #[test]
+    fn test_publish_skips_persisted_ids_after_cache_eviction() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let base_dir = temp_dir.path().to_str().unwrap();
+        let storage = Arc::new(Mutex::new(PostCache::new(128)));
+        let original_id = publish_post_in_dir(
+            "Integrity Proof",
+            post_with_body("ORIGINAL-CONTENT"),
+            &storage,
+            base_dir,
+        )
+        .unwrap();
+        storage.lock().unwrap().evict_oldest();
+        assert!(!storage.lock().unwrap().contains_key(&original_id));
+
+        let second_id = publish_post_in_dir(
+            "Integrity Proof",
+            post_with_body("REPLACEMENT-CONTENT"),
+            &storage,
+            base_dir,
+        )
+        .unwrap();
+
+        assert_ne!(original_id, second_id);
+        let original_file = std::fs::read_to_string(
+            temp_dir
+                .path()
+                .join("content")
+                .join(format!("{}.md", original_id)),
+        )
+        .unwrap();
+        assert!(original_file.contains("ORIGINAL-CONTENT"));
+        assert!(!original_file.contains("REPLACEMENT-CONTENT"));
+    }
+
+    #[test]
+    fn test_concurrent_publishers_get_unique_matching_pages() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let base_dir = temp_dir.path().to_str().unwrap().to_string();
+        let storage = Arc::new(Mutex::new(PostCache::new(128)));
+        let barrier = Arc::new(std::sync::Barrier::new(6));
+        let mut workers = Vec::new();
+
+        for worker in 0..6 {
+            let storage = Arc::clone(&storage);
+            let barrier = Arc::clone(&barrier);
+            let base_dir = base_dir.clone();
+            workers.push(std::thread::spawn(move || {
+                let body = format!("WORKER-{}-CONTENT", worker);
+                barrier.wait();
+                let id = publish_post_in_dir(
+                    "Concurrent Integrity Proof",
+                    post_with_body(&body),
+                    &storage,
+                    &base_dir,
+                )
+                .unwrap();
+                (id, body)
+            }));
+        }
+
+        let published: Vec<(String, String)> = workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect();
+        let unique_ids: std::collections::HashSet<&str> =
+            published.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(unique_ids.len(), 6);
+
+        for (id, body) in published {
+            let file = std::fs::read_to_string(
+                temp_dir
+                    .path()
+                    .join("content")
+                    .join(format!("{}.md", id.clone())),
+            )
+            .unwrap();
+            assert!(file.contains(&body));
+            assert_eq!(
+                storage.lock().unwrap().get_ref(&id).unwrap().raw_content,
+                body
+            );
+        }
+        assert!(storage.lock().unwrap().reserved_ids.is_empty());
+    }
+
+    #[test]
+    fn test_failed_save_does_not_publish_or_leak_reservation() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        std::fs::write(temp_dir.path().join("content"), "not a directory").unwrap();
+        let storage = Arc::new(Mutex::new(PostCache::new(128)));
+
+        let result = publish_post_in_dir(
+            "Integrity Proof",
+            post_with_body("UNPUBLISHED-CONTENT"),
+            &storage,
+            temp_dir.path().to_str().unwrap(),
+        );
+
+        assert!(matches!(result, Err(PublishError::Save(_))));
+        let posts = storage.lock().unwrap();
+        assert!(posts.entries.is_empty());
+        assert!(posts.reserved_ids.is_empty());
     }
 
     #[test]

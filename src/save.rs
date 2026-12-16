@@ -1,22 +1,10 @@
 use std::fs;
+use std::io::{self, Write};
 use std::path::Path;
 
 use crate::Post;
 
-pub fn save_post_to_file(post: &Post) -> Result<(), String> {
-    save_post_to_file_in_dir(post, ".")
-}
-
-pub fn save_post_to_file_in_dir(post: &Post, base_dir: &str) -> Result<(), String> {
-    let content_dir = Path::new(base_dir).join("content");
-    if !content_dir.exists() {
-        fs::create_dir_all(&content_dir)
-            .map_err(|e| format!("Failed to create content directory: {}", e))?;
-    }
-
-    let filename = format!("{}.md", post.id);
-    let file_path = content_dir.join(filename);
-
+pub fn save_post_to_file_in_dir(post: &Post, base_dir: &str) -> io::Result<()> {
     let mut frontmatter = String::from("---\n");
     frontmatter.push_str(&format!("title: {}\n", post.title));
     frontmatter.push_str(&format!("date: {}\n", post.created_at.format("%Y-%m-%d")));
@@ -31,20 +19,56 @@ pub fn save_post_to_file_in_dir(post: &Post, base_dir: &str) -> Result<(), Strin
     frontmatter.push_str("---\n\n");
 
     let file_content = format!("{}{}", frontmatter, post.raw_content);
+    save_markdown_to_file_in_dir(&post.id, &file_content, base_dir)
+}
 
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&file_path)
-        .and_then(|mut f| std::io::Write::write_all(&mut f, file_content.as_bytes()))
-        .map_err(|e| {
-            format!(
-                "Refusing to overwrite or failed to write {:?}: {}",
-                file_path, e
-            )
-        })?;
+pub fn save_markdown_to_file(post_id: &str, markdown: &str) -> io::Result<()> {
+    save_markdown_to_file_in_dir(post_id, markdown, ".")
+}
 
-    Ok(())
+fn save_markdown_to_file_in_dir(post_id: &str, markdown: &str, base_dir: &str) -> io::Result<()> {
+    let content_dir = Path::new(base_dir).join("content");
+    if !content_dir.exists() {
+        fs::create_dir_all(&content_dir)?;
+    }
+
+    create_immutable_file(
+        &content_dir.join(format!("{}.md", post_id)),
+        markdown.as_bytes(),
+    )
+}
+
+fn create_immutable_file(file_path: &Path, contents: &[u8]) -> io::Result<()> {
+    let content_dir = file_path.parent().unwrap_or_else(|| Path::new("."));
+    let filename = file_path.file_name().unwrap_or_default().to_string_lossy();
+
+    let (temp_path, mut temp_file) = loop {
+        let temp_path = content_dir.join(format!(
+            ".{}.{}.{}.tmp",
+            filename,
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+        {
+            Ok(file) => break (temp_path, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+
+    let result = (|| {
+        temp_file.write_all(contents)?;
+        temp_file.sync_all()?;
+        fs::hard_link(&temp_path, file_path)
+    })();
+
+    drop(temp_file);
+    let _ = fs::remove_file(temp_path);
+    result
 }
 
 pub fn post_file_exists(post_id: &str) -> bool {
@@ -134,7 +158,12 @@ mod tests {
             raw_content: "SECOND-CONTENT".to_string(),
             ..first.clone()
         };
-        assert!(save_post_to_file_in_dir(&second, temp_path).is_err());
+        assert_eq!(
+            save_post_to_file_in_dir(&second, temp_path)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
 
         let on_disk = fs::read_to_string(
             temp_dir
@@ -145,6 +174,65 @@ mod tests {
         .unwrap();
         assert!(on_disk.contains("FIRST-CONTENT"));
         assert!(!on_disk.contains("SECOND-CONTENT"));
+        assert!(fs::read_dir(temp_dir.path().join("content"))
+            .unwrap()
+            .all(|entry| !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp")));
+    }
+
+    #[test]
+    #[serial]
+    fn test_concurrent_saves_create_only_one_immutable_file() {
+        let (temp_dir, _content_dir) = setup_test_env();
+        let temp_path = temp_dir.path().to_str().unwrap().to_string();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(6));
+        let mut workers = Vec::new();
+
+        for worker in 0..6 {
+            let barrier = std::sync::Arc::clone(&barrier);
+            let temp_path = temp_path.clone();
+            workers.push(std::thread::spawn(move || {
+                let post = Post {
+                    id: "concurrent-immutable-01-01-2024".to_string(),
+                    title: "Immutable".to_string(),
+                    author: String::new(),
+                    content: String::new(),
+                    raw_content: format!("WORKER-{}-CONTENT", worker),
+                    created_at: Utc::now(),
+                };
+                barrier.wait();
+                save_post_to_file_in_dir(&post, &temp_path)
+            }));
+        }
+
+        let results: Vec<io::Result<()>> = workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect();
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert!(results.iter().all(|result| match result {
+            Ok(()) => true,
+            Err(error) => error.kind() == io::ErrorKind::AlreadyExists,
+        }));
+
+        let on_disk = fs::read_to_string(
+            temp_dir
+                .path()
+                .join("content")
+                .join("concurrent-immutable-01-01-2024.md"),
+        )
+        .unwrap();
+        assert_eq!(on_disk.matches("WORKER-").count(), 1);
+        assert!(fs::read_dir(temp_dir.path().join("content"))
+            .unwrap()
+            .all(|entry| !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp")));
     }
 
     #[test]

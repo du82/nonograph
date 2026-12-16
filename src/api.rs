@@ -10,7 +10,9 @@ use serde::Serialize;
 use crate::captcha_guard;
 use crate::config::Config;
 use crate::parser;
-use crate::{generate_post_id, is_valid_csrf_token, FileSaveQueue, Post, PostStorage};
+use crate::{
+    is_valid_csrf_token, publish_ephemeral_post, publish_post, Post, PostStorage, PublishError,
+};
 
 #[derive(FromForm)]
 pub(crate) struct NewPost {
@@ -88,7 +90,6 @@ pub(crate) fn create_post(
     _csrf: CsrfProtected,
     form: rocket::form::Form<NewPost>,
     storage: &State<PostStorage>,
-    file_queue: &State<FileSaveQueue>,
     config: &State<Config>,
 ) -> Result<rocket::response::Redirect, content::RawHtml<String>> {
     if config.security.csrf_protection_enabled {
@@ -130,16 +131,9 @@ pub(crate) fn create_post(
     }
 
     let is_tarpit = config.tarpit_enabled() && !form.website.trim().is_empty();
-
-    let post_id = match generate_post_id(&form.title, storage) {
-        Ok(id) => id,
-        Err(_) => return Ok(rocket::response::Redirect::to("/?error=no_available_slots")),
-    };
-
     let rendered_content = parser::render_markdown_with_config(&form.content, &config);
-
     let post = Post {
-        id: post_id.clone(),
+        id: String::new(),
         title: parser::sanitize_text(&form.title),
         author: parser::sanitize_text(&form.alias),
         content: rendered_content,
@@ -148,31 +142,27 @@ pub(crate) fn create_post(
     };
 
     if is_tarpit {
+        let post_id = match publish_ephemeral_post(&form.title, post, storage) {
+            Ok(id) => id,
+            Err(_) => return Ok(rocket::response::Redirect::to("/?error=no_available_slots")),
+        };
         eprintln!(
             "Nonograph: tarpit triggered, serving ephemeral page: {}",
             post_id
         );
-        {
-            let mut posts = storage.lock().unwrap();
-            posts.insert_ephemeral(post_id.clone(), post, std::time::Duration::from_secs(120));
-        }
         return Ok(rocket::response::Redirect::to(format!("/{}", post_id)));
     }
 
-    let post_for_file = post.clone();
-    {
-        let mut posts = storage.lock().unwrap();
-        posts.insert(post_id.clone(), post); // Move post here
-    }
-
-    if let Ok(tx) = file_queue.lock() {
-        if let Err(_) = tx.send(post_for_file) {
-            eprintln!(
-                "Nonograph: Failed to queue post for background save: {}",
-                post_id
-            );
+    let post_id = match publish_post(&form.title, post, storage) {
+        Ok(id) => id,
+        Err(PublishError::NoAvailableSlots) => {
+            return Ok(rocket::response::Redirect::to("/?error=no_available_slots"));
         }
-    }
+        Err(PublishError::Save(error)) => {
+            eprintln!("Nonograph: Failed to save new post: {}", error);
+            return Ok(rocket::response::Redirect::to("/?error=save_failed"));
+        }
+    };
 
     Ok(rocket::response::Redirect::to(format!("/{}", post_id)))
 }
@@ -350,6 +340,7 @@ Publish a page
      content_too_long     Content exceeds character limit
      alias_too_long       Alias exceeds character limit
      no_available_slots   No available page-id slots (rare)
+     save_failed          Page could not be saved; nothing was published
 
 
 Read a page

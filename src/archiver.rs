@@ -1,7 +1,6 @@
 use chrono::{Datelike, NaiveDate, Utc};
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::fs;
 
 #[derive(Debug, Deserialize)]
 struct TelegraphResponse {
@@ -59,15 +58,9 @@ impl TelegraphArchiver {
         // Convert to Nonograph markdown
         let markdown = self.convert_to_markdown(&page, published_date)?;
 
-        // Generate filename and save
         let filename = self.generate_filename(&page);
-        let file_path = format!("content/{}", filename);
-
-        // Save to content directory
-        fs::write(&file_path, markdown)?;
-
-        // Return Nonograph URL
         let nonograph_id = filename.trim_end_matches(".md");
+        crate::save::save_markdown_to_file(nonograph_id, &markdown)?;
         Ok(format!("/{}", nonograph_id))
     }
 
