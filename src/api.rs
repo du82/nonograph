@@ -109,7 +109,8 @@ pub(crate) fn create_post(
         return Ok(rocket::response::Redirect::to(error_url));
     }
 
-    if config.captcha_required() && captcha_guard::content_has_link(&form.content) {
+    let rendered_content = parser::render_markdown_with_config(&form.content, &config);
+    if config.captcha_required() && captcha_guard::rendered_content_has_link(&rendered_content) {
         let solved = !form.captcha_challenge.is_empty()
             && captcha_guard::verify(&form.captcha_challenge, &form.captcha_answer);
 
@@ -131,7 +132,6 @@ pub(crate) fn create_post(
     }
 
     let is_tarpit = config.tarpit_enabled() && !form.website.trim().is_empty();
-    let rendered_content = parser::render_markdown_with_config(&form.content, &config);
     let post = Post {
         id: String::new(),
         title: parser::sanitize_text(&form.title),

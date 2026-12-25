@@ -6,9 +6,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const CHALLENGE_TTL_SECS: u64 = 600;
 const MAX_CHALLENGE_TOKEN_LEN: usize = 256;
 
+#[cfg(test)]
 pub fn content_has_link(content: &str) -> bool {
-    let lower = content.to_ascii_lowercase();
-    lower.contains("http://") || lower.contains("https://")
+    rendered_content_has_link(&crate::parser::render_markdown(content))
+}
+
+pub fn rendered_content_has_link(rendered_content: &str) -> bool {
+    let lower = rendered_content.to_ascii_lowercase();
+    lower.contains("http://")
+        || lower.contains("https://")
+        || lower.contains("href=\"//")
+        || lower.contains("src=\"//")
 }
 
 fn captcha_secret() -> u64 {
@@ -124,6 +132,38 @@ mod tests {
         assert!(content_has_link("see https://example.com"));
         assert!(content_has_link("HTTPS://EXAMPLE.COM shouting"));
         assert!(content_has_link("[link](http://x.y)"));
+    }
+
+    #[test]
+    fn detects_encoded_and_protocol_relative_links() {
+        let cases = [
+            r#"<a href="https&#58;//example.test/u">link</a>"#,
+            r#"<a href="https&#x3a;//example.test/u">link</a>"#,
+            r#"<a href="&#104;ttps://example.test/u">link</a>"#,
+            r#"<a href="//example.test/u">link</a>"#,
+            r#"<a href="https&colon;//example.test/u">link</a>"#,
+            r#"<a href="&sol;&sol;example.test/u">link</a>"#,
+            r#"<img src="https&#x3a;//example.test/image.png">"#,
+        ];
+
+        for content in cases {
+            assert!(content_has_link(content), "link not detected: {content}");
+        }
+    }
+
+    #[test]
+    fn ignores_non_external_destinations() {
+        let cases = [
+            r#"<a href="/relative/path">link</a>"#,
+            r##"<a href="#fragment">link</a>"##,
+            r#"<a href="ftp://example.test/u">link</a>"#,
+            "plain //example.test/u text",
+            "<code>//example.test/u</code>",
+        ];
+
+        for content in cases {
+            assert!(!content_has_link(content), "false positive: {content}");
+        }
     }
 
     #[test]
