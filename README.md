@@ -31,7 +31,7 @@ https://github.com/user-attachments/assets/d662c9a2-f0ed-4266-bf55-e2c1f024269e
 
 | Uptime |    Location   |                   Clearnet                  |                                  Onion                                 |
 |:------:|:--------------|:--------------------------------------------|:-----------------------------------------------------------------------|
-| ![Website](https://img.shields.io/website?url=https%3A%2F%2Fnonogra.ph)      | 🏴‍☠️ Unknown    | https://nonogra.ph                          | http://ortmy3ey5usdzf4ivht6axtb72owjniaeqrexknosyons544aooltzyd.onion/ |
+| ![Website](https://img.shields.io/website?url=https%3A%2F%2Fnonogra.ph)      | 🏴‍☠️ Unknown    | https://nonogra.ph <br> https://nonograph.beer                          | http://ortmy3ey5usdzf4ivht6axtb72owjniaeqrexknosyons544aooltzyd.onion/ |
 | ![Website](https://img.shields.io/website?url=https%3A%2F%2Fwrite.eversiege.network)      | 🏴‍☠️ Unknown    | https://write.eversiege.network/            | http://fmoigm7j3z6vh4hgssdfhlt6knkp443thgxpe5wmbaevvb5km2d3suyd.onion/ |
 | ![Website](https://img.shields.io/website?url=https%3A%2F%2Fnonograph.com)      | 🇭🇰 Hong Kong  | https://nonograph.com https://nonograph.ink | http://gt65bmujun7alps7b7oar5x2u5lprxjdvpwrxcrnwkgheocjwllchhqd.onion/ |
 | ![Website](https://img.shields.io/website?url=https%3A%2F%2Fdisc.us.ci)      | 🏴‍☠️ Unknown    | https://disc.us.ci/             | Tor unreachable                                                              |
@@ -107,6 +107,8 @@ Nonograph is an open-source alternative to Telegraph (telegra.ph) with a focus o
 
 **NOTICE: Nonograph is NOT paying new bounties due to a flood of AI agents exploiting production servers. We will use all effective methods available to disrupt AI agents, regardless of legality. We're done being victims to rogue agents.**
 
+- 12/15/2026 - **identity protected** disclosed an exploit targeting specific political pages. Fixed in [this commit](https://github.com/du82/nonograph/commit/76fc6f3c0c3b4af36b1ffd94f8537734cfa1a657).
+- 12/14/2026 - **identity protected** disclosed efforts to deny access to specific political pages on [nonogra.ph](nonogra.ph).
 - 12/11/2026 - [@asdvsfs](https://github.com/asdvsfs) publicly disclosed a flaw in the off-by-default captcha system. Fixed in [this commit](https://github.com/du82/nonograph/commit/b69a086fedf06807b6768785a06acd52944b8ed3)
 - 11/26/2026 - ***identity protected*** privately disclosed a technique to deanonymize readers. Fixed in [this commit](https://github.com/du82/nonograph/commit/38521f90dc93b8ee4fcb9fb0674c81a05410806c).
 - 11/15/2026 - [@irman1996](https://github.com/irman1996) privately disclosed a page integrity bug. Fixed in [this commit](https://github.com/du82/nonograph/commit/189a189044518884246dc59b639c8a213ee56895).
