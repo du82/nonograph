@@ -78,10 +78,6 @@ fn is_ip_blocked(ip: IpAddr) -> bool {
 fn is_safe_url(url: &str) -> bool {
     let trimmed = url.trim();
 
-    if !trimmed.contains("://") && !trimmed.starts_with("//") {
-        return true;
-    }
-
     let parsed = match Url::parse(trimmed) {
         Ok(u) => u,
         Err(url::ParseError::RelativeUrlWithoutBase) => {
@@ -391,6 +387,26 @@ fn safe_replace(
     result
 }
 
+fn is_safe_style(element: &str, value: &str) -> bool {
+    match element {
+        "video" => value == "width: 100%;",
+        "th" | "td" => matches!(value, "text-align: center" | "text-align: right"),
+        "span" => {
+            let mut declarations = value.split(';').filter(|d| !d.is_empty()).peekable();
+            declarations.peek().is_some()
+                && declarations.all(|d| match d {
+                    "font-style:normal" | "font-style:italic" | "font-weight:normal"
+                    | "font-weight:bold" => true,
+                    _ => d.strip_prefix("color:#").map_or(false, |hex| {
+                        matches!(hex.len(), 6 | 8)
+                            && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    }),
+                })
+        }
+        _ => false,
+    }
+}
+
 fn sanitize_html(html: String) -> String {
     let mut builder = ammonia::Builder::default();
     builder
@@ -436,8 +452,8 @@ fn sanitize_html(html: String) -> String {
         ])
         .add_tag_attributes("video", &["controls", "style"])
         .add_tag_attributes("source", &["src", "type"])
-        .add_tag_attributes("img", &["src", "alt", "style"])
-        .add_tag_attributes("code", &["class", "data-line-count", "style"])
+        .add_tag_attributes("img", &["src", "alt"])
+        .add_tag_attributes("code", &["class", "data-line-count"])
         .add_tag_attributes("span", &["class", "style"])
         .add_tag_attributes("th", &["style"])
         .add_tag_attributes("td", &["style"])
@@ -471,15 +487,13 @@ fn sanitize_html(html: String) -> String {
         .add_tag_attributes("rect", &["x", "y", "width", "height", "rx"])
         .add_tag_attributes("path", &["d", "fill-rule"])
         .add_tag_attributes("pre", &["class"])
-        .attribute_filter(|_element, attribute, value| match attribute {
-            "src" | "href" => {
-                if is_safe_url(value) {
-                    Some(std::borrow::Cow::Borrowed(value))
-                } else {
-                    None
-                }
-            }
-            _ => Some(std::borrow::Cow::Borrowed(value)),
+        .attribute_filter(|element, attribute, value| {
+            let safe = match attribute {
+                "src" | "href" => is_safe_url(value),
+                "style" => is_safe_style(element, value),
+                _ => true,
+            };
+            safe.then_some(std::borrow::Cow::Borrowed(value))
         })
         .link_rel(Some("noopener noreferrer"));
 
@@ -2206,6 +2220,53 @@ mod tests {
             !out.contains("<img"),
             "markdown path should not emit img for internal host: {out}"
         );
+    }
+
+    #[test]
+    fn normalized_urls_blocked() {
+        for url in [
+            r"http:\\127.0.0.1:9123/probe.png",
+            r"/\127.0.0.1:9123/probe.png",
+            r"\\127.0.0.1:9123/probe.png",
+            "/\t/127.0.0.1:9123/probe.png",
+        ] {
+            for input in [format!("![x]({url})"), format!("<img src=\"{url}\">")] {
+                let out = render_markdown(&input);
+                assert!(
+                    !out.contains("src=") && !out.contains("127.0.0.1"),
+                    "internal host leaked via {url:?}: {out}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unsafe_styles_blocked() {
+        for style in [
+            "display:block;width:1px;height:1px;background:url(http://127.0.0.1:9123/probe.png)",
+            "position:fixed;inset:0;background:white;z-index:9999",
+        ] {
+            let out = render_markdown(&format!("<span style=\"{style}\">x</span>"));
+            assert!(!out.contains("style="), "unsafe CSS was preserved: {out}");
+        }
+    }
+
+    #[test]
+    fn generated_styles_allowed() {
+        for (input, expected) in [
+            (
+                "![x](https://example.com/video.mp4)",
+                "style=\"width: 100%;\"",
+            ),
+            (
+                "| Left | Right |\n|:-----|------:|\n| a | b |",
+                "style=\"text-align: right\"",
+            ),
+            ("```rust\nfn main() {}\n```", "<span style=\"color:#"),
+        ] {
+            let out = render_markdown(input);
+            assert!(out.contains(expected), "generated style was removed: {out}");
+        }
     }
 
     #[test]
